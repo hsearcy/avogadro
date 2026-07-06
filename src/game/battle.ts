@@ -18,6 +18,11 @@ export interface BattleHooks {
   spawnClone(genome: Genome, pos: THREE.Vector3): Character;
   despawn(c: Character): void;
   dust(pos: THREE.Vector3, strength: number): void;
+  sparks(pos: THREE.Vector3, strength: number, color: THREE.Color): void;
+  ring(pos: THREE.Vector3, color: THREE.Color, big: boolean): void;
+  flash(cssColor: string, strength: number): void;
+  shieldPop(pos: THREE.Vector3, radius: number): void;
+  hitStop(seconds: number): void;
   shake(strength: number): void;
   onEnd(result: 'befriend' | 'rest'): void;
 }
@@ -39,6 +44,7 @@ const PRAISE = ['Yes!', 'Got it!', 'Wow!', 'Super!', 'Amazing!'];
 
 const _v = new THREE.Vector3();
 const _dir = new THREE.Vector3();
+const SHIELD_BLUE = new THREE.Color(0x7ec8ff);
 
 /**
  * One turn-based encounter. Kind by design: wrong answers get a nudge and a
@@ -57,6 +63,7 @@ export class Battle {
   private bigProblem: Problem | null = null;
   private moveDamage = 1;
   private misses = 0;
+  private mustType = false; // reveal mode: the answer was shown, type it to continue
   private defendOk = false;
   private skill: SkillId;
   private clones: Character[] = [];
@@ -90,7 +97,7 @@ export class Battle {
     this.skill = pickSkill(hooks.store.state.mastery);
     hooks.hud.setBuddy(buddyName, this.buddyHp, 3);
     hooks.hud.setWild(wildName, this.wildHp, 4);
-    void speak(`A wild ${wildName} wants to play! Pick your move!`);
+    void speak(`A wild ${wildName} appears! Pick your move!`);
   }
 
   /** HUD event entry points (routed by the world). */
@@ -148,6 +155,7 @@ export class Battle {
     this.phase = 'solve';
     this.t = 0;
     this.misses = 0;
+    this.mustType = false;
     const p = this.problem!;
     this.hooks.hud.showProblem(p.prompt);
     void speak(p.spoken);
@@ -196,24 +204,38 @@ export class Battle {
   private resolveAttackAnswer(value: number): void {
     const p = this.problem!;
     const correct = value === p.answer;
-    if (this.misses === 0) this.hooks.store.recordAttempt(p.skill, correct);
+    if (this.misses === 0 && !this.mustType) this.hooks.store.recordAttempt(p.skill, correct);
 
     if (correct) {
       sfx.ding();
-      void speak(PRAISE[Math.floor(Math.random() * PRAISE.length)]);
+      if (this.mustType) {
+        this.mustType = false;
+        this.moveDamage = 1; // practice swing — still lands, gently
+        void speak(`That's it, ${p.answer}! Now you know the trick.`);
+      } else {
+        void speak(PRAISE[Math.floor(Math.random() * PRAISE.length)]);
+      }
       this.beginAttack();
+    } else if (this.mustType) {
+      // Reveal mode: no penalty, just guide them to the shown answer.
+      sfx.soft();
+      this.hooks.hud.clearAnswer();
+      this.hooks.hud.wobbleProblem();
     } else if (this.misses === 0) {
+      // First miss: teach the STRATEGY, then retry.
       this.misses = 1;
       sfx.soft();
       this.hooks.hud.clearAnswer();
       this.hooks.hud.wobbleProblem();
-      void speak('Almost! Try again!');
+      this.hooks.hud.setHint(`💡 ${p.hint}`);
+      void speak(`Not quite. Here's a trick: ${p.hint}`);
     } else {
+      // Second miss: show the answer and have them produce it anyway.
+      this.mustType = true;
       sfx.soft();
-      void speak(`It was ${p.answer}. Good try!`);
-      this.hooks.hud.hint(`It was ${p.answer}!`);
-      this.moveDamage = 1; // practice swing still lands, gently
-      this.beginAttack();
+      this.hooks.hud.clearAnswer();
+      this.hooks.hud.setHint(`The answer is ${p.answer} — type ${p.answer}!`);
+      void speak(`The answer is ${p.answer}. Type ${p.answer} to power up your move!`);
     }
   }
 
@@ -233,10 +255,10 @@ export class Battle {
       this.phase = 'sleepy';
       this.t = 0;
       sfx.fanfare();
-      this.hooks.hud.banner(`💤 ${this.wildName} is sleepy...`, 'info', 1600);
+      this.hooks.hud.banner(`💤 ${this.wildName} is worn out...`, 'info', 1600);
       setTimeout(() => {
-        this.hooks.hud.banner(`🎉 ${this.wildName} joins you!`, 'win', 3200);
-        void speak(`${this.wildName} wants to be your friend! Amazing!`);
+        this.hooks.hud.banner(`⭐ You captured ${this.wildName}!`, 'win', 3200);
+        void speak(`You captured ${this.wildName}! Awesome battle!`);
       }, 1400);
       for (let i = 0; i < 5; i++) {
         setTimeout(() => this.hooks.dust(this.wild.position, 1), i * 180);
@@ -252,6 +274,7 @@ export class Battle {
         if (this.phase === 'telegraph') {
           this.phase = 'defend';
           this.misses = 0;
+          this.mustType = false;
           this.hooks.hud.showProblem(this.problem!.prompt);
         }
       }, 900);
@@ -262,23 +285,33 @@ export class Battle {
   private resolveDefendAnswer(value: number): void {
     const p = this.problem!;
     const correct = value === p.answer;
-    if (this.misses === 0) this.hooks.store.recordAttempt('maketen', correct);
+    if (this.misses === 0 && !this.mustType) this.hooks.store.recordAttempt('maketen', correct);
 
     if (correct) {
       sfx.ding();
       this.defendOk = true;
+      if (this.mustType) {
+        this.mustType = false;
+        void speak('Just in time!');
+      }
       this.beginWildAttack();
+    } else if (this.mustType) {
+      sfx.soft();
+      this.hooks.hud.clearAnswer();
+      this.hooks.hud.wobbleProblem();
     } else if (this.misses === 0) {
       this.misses = 1;
       sfx.soft();
       this.hooks.hud.clearAnswer();
       this.hooks.hud.wobbleProblem();
-      void speak('Quick, try again!');
+      this.hooks.hud.setHint(`💡 ${p.hint}`);
+      void speak(`Try again! ${p.hint}`);
     } else {
+      this.mustType = true;
       sfx.soft();
-      void speak(`It was ${p.answer}!`);
-      this.defendOk = false;
-      this.beginWildAttack();
+      this.hooks.hud.clearAnswer();
+      this.hooks.hud.setHint(`The answer is ${p.answer} — type ${p.answer}!`);
+      void speak(`It's ${p.answer}! Type ${p.answer} to raise the shield!`);
     }
   }
 
@@ -293,8 +326,17 @@ export class Battle {
   private onWildAttackLands(): void {
     if (this.defendOk) {
       sfx.block();
-      this.hooks.hud.banner('🛡 Blocked!', 'win', 1500);
+      this.hooks.hud.banner('🛡 BLOCKED!', 'win', 1500);
       this.buddy.impulseSquash(-2);
+      _v.copy(this.buddy.position).setY(this.buddy.position.y + this.buddy.genome.scale * 0.55);
+      this.hooks.shieldPop(_v, this.buddy.genome.scale * 0.95);
+      this.hooks.sparks(this.buddy.position, 1, SHIELD_BLUE);
+      this.hooks.ring(this.buddy.position, SHIELD_BLUE, false);
+      this.hooks.flash('#9fd4ff', 0.3);
+      // The attacker bounces off, comically.
+      this.wild.impulseSquash(-6);
+      _dir.subVectors(this.wild.position, this.buddy.position).setY(0).normalize();
+      this.wild.hipKick(_v.copy(_dir).multiplyScalar(3).setY(1.6));
       this.hooks.dust(this.buddy.position, 0.5);
     } else {
       sfx.hit(true);
@@ -327,12 +369,20 @@ export class Battle {
     actor.position.z = _v.z;
     if (!this.impactFired && t >= 0.45) {
       this.impactFired = true;
-      sfx.hit(this.moveDamage > 1);
-      target.impulseSquash(-6);
+      const big = actor === this.buddy && this.moveDamage > 1;
+      const color = actor.rig.palette.accent;
+      sfx.hit(big);
+      target.impulseSquash(big ? -9 : -6);
       _dir.subVectors(target.position, actor.position).setY(0).normalize();
-      target.hipKick(_v.copy(_dir).multiplyScalar(1.8).setY(0.9));
-      this.hooks.dust(target.position, this.moveDamage > 1 ? 1 : 0.6);
-      this.hooks.shake(this.moveDamage > 1 ? 0.35 : 0.2);
+      target.hipKick(_v.copy(_dir).multiplyScalar(big ? 2.6 : 1.8).setY(big ? 1.4 : 0.9));
+      this.hooks.dust(target.position, big ? 1.2 : 0.6);
+      this.hooks.sparks(target.position, big ? 1.2 : 0.7, color);
+      this.hooks.ring(target.position, color, big);
+      this.hooks.shake(big ? 0.55 : 0.25);
+      if (big) {
+        this.hooks.flash('#fff6d8', 0.4);
+        this.hooks.hitStop(0.1);
+      }
     }
     if (t >= 1) {
       this.impactFired = false;

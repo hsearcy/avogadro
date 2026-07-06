@@ -29,13 +29,13 @@ export function createSky(): THREE.Mesh {
       }
     `,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 16), mat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 24, 16), mat);
   sky.frustumCulled = false;
   return sky;
 }
 
 /** Soft pastel ground disc with a toon ring vignette and polka dots. */
-export function createGround(radius = 30): THREE.Mesh {
+export function createGround(radius = 90): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       inner: { value: new THREE.Color(0xbfe8b8) },
@@ -54,13 +54,11 @@ export function createGround(radius = 30): THREE.Mesh {
       varying vec2 vPos;
       void main() {
         float r = length(vPos);
-        vec3 col = mix(inner, outer, smoothstep(3.0, 14.0, r));
-        // Sparse toon dots, denser near the middle.
+        vec3 col = mix(inner, outer, smoothstep(8.0, 60.0, r));
+        // Sparse toon dots all over the meadow.
         vec2 cell = fract(vPos * 0.7) - 0.5;
         float d = smoothstep(0.16, 0.13, length(cell));
-        col = mix(col, dotCol, d * smoothstep(10.0, 4.0, r) * 0.7);
-        // Play-area ring.
-        col = mix(col, dotCol * 0.92, smoothstep(0.08, 0.0, abs(r - 5.6) - 0.04));
+        col = mix(col, dotCol, d * 0.6);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }

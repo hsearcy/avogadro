@@ -40,6 +40,8 @@ export class Character {
   faceHeading: number | null = null;
   /** Keep-out zone (battle bubble) honored when picking wander targets. */
   avoid: { point: THREE.Vector3; radius: number } | null = null;
+  /** Movement speed multiplier (the player's buddy moves faster). */
+  speedScale = 1;
 
   private readonly gait: Gait;
   private readonly hips = new Spring3(90, 13);
@@ -132,9 +134,13 @@ export class Character {
   // -------------------------------------------------------------- steering
   private pickTarget(): void {
     if (this.controlled) return;
+    // Local wander: graze around the current spot instead of trekking the map.
     const a = this.rand() * Math.PI * 2;
-    const r = Math.sqrt(this.rand()) * this.arenaRadius;
-    this.target.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    const r = 1.5 + this.rand() * 4;
+    this.target
+      .set(this.position.x + Math.cos(a) * r, 0, this.position.z + Math.sin(a) * r);
+    const fromCenter = Math.hypot(this.target.x, this.target.z);
+    if (fromCenter > this.arenaRadius) this.target.multiplyScalar(this.arenaRadius / fromCenter);
     if (this.avoid) {
       _v.subVectors(this.target, this.avoid.point).setY(0);
       const d = _v.length();
@@ -185,7 +191,7 @@ export class Character {
     const d = this.rig.dims;
     const g = this.genome;
     const horizontal = g.plan === 'quad' || g.plan === 'bug';
-    this.steer(dt, 0.9 + g.limbs.legLength * 0.7, 4);
+    this.steer(dt, (0.9 + g.limbs.legLength * 0.7) * this.speedScale, 4 * this.speedScale);
     this.yawQ.setFromAxisAngle(UP, this.heading);
 
     // Hip mass chases stand height, dipping while feet are mid-air.
@@ -289,7 +295,7 @@ export class Character {
       if (this.position.y <= 0 && this.vy < 0) {
         this.position.y = 0;
         this.hopPhase = 'rest';
-        this.hopTimer = 0.25 + this.rand() * 0.5;
+        this.hopTimer = (0.25 + this.rand() * 0.5) / this.speedScale;
         this.squash.vel -= 7; // landing splat
         this.fx.dust(this.position, 0.9);
         this.fx.shake(0.25);
@@ -333,8 +339,9 @@ export class Character {
       this.turnToward(this.faceHeading, dt);
     } else {
       _v.normalize();
-      this.velocity.addScaledVector(_v, 2.2 * dt);
-      if (this.velocity.length() > 1.4) this.velocity.setLength(1.4);
+      this.velocity.addScaledVector(_v, 2.2 * this.speedScale * dt);
+      const vMax = 1.4 * this.speedScale;
+      if (this.velocity.length() > vMax) this.velocity.setLength(vMax);
     }
     this.position.addScaledVector(this.velocity, dt);
     this.position.y = Math.max(0.6, this.position.y);

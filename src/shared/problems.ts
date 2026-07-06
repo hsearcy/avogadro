@@ -3,6 +3,10 @@
  * Problems are generated deterministically by code — an LLM never authors an
  * answer (the Institute v1 lesson). Difficulty 1 = the safe move, 2 = the
  * risky big move a kid can choose for more damage.
+ *
+ * Every problem carries a `hint`: the STRATEGY for solving it, spoken after
+ * a first miss. Hints teach the method (count up, make ten, point and count),
+ * never the answer.
  */
 
 export type SkillId =
@@ -23,6 +27,8 @@ export interface Problem {
   /** what the tutor voice says: "What is 3 plus 4?" */
   spoken: string;
   answer: number;
+  /** strategy guidance spoken (and shown) after a first miss */
+  hint: string;
   /** battle staging: spawn this many clones of the wild creature */
   stageClones?: number;
   /** staging counts legs (clones × legs), not heads */
@@ -53,6 +59,8 @@ export type Mastery = Partial<Record<SkillId, number>>;
 const int = (rand: () => number, lo: number, hi: number) =>
   lo + Math.floor(rand() * (hi - lo + 1));
 
+const pick = <T>(rand: () => number, arr: T[]): T => arr[Math.floor(rand() * arr.length)];
+
 export function generateProblem(
   skill: SkillId,
   difficulty: 1 | 2,
@@ -60,38 +68,37 @@ export function generateProblem(
 ): Problem {
   switch (skill) {
     case 'counting': {
-      if (difficulty === 1) {
-        const n = int(rand, 2, 5);
-        return {
-          skill,
-          difficulty,
-          prompt: `count the friends!`,
-          spoken: `Count the creatures! How many are there?`,
-          answer: n,
-          stageClones: n,
-        };
-      }
-      const n = int(rand, 6, 9);
+      const n = difficulty === 1 ? int(rand, 2, 5) : int(rand, 6, 9);
       return {
         skill,
         difficulty,
-        prompt: `count the friends!`,
-        spoken: `Whoa, a whole crowd! Count them all — how many creatures?`,
+        prompt: `count the crowd!`,
+        spoken: pick(rand, [
+          'How many creatures are over there?',
+          'Look at that crowd! How many can you count?',
+          'Count them up — how many do you see?',
+          'A whole bunch showed up! How many is that?',
+        ]),
         answer: n,
+        hint: 'Point at each one and count out loud: one, two, three...',
         stageClones: n,
       };
     }
     case 'add10': {
       const a = difficulty === 1 ? int(rand, 1, 4) : int(rand, 3, 6);
-      const b = difficulty === 1 ? int(rand, 1, 5 - Math.min(a, 4)) + 0 : int(rand, 2, 10 - a);
-      const x = Math.max(1, a);
-      const y = Math.max(1, Math.min(b, 10 - x));
+      const bMax = difficulty === 1 ? Math.min(5 - a, 4) : 10 - a;
+      const b = Math.max(1, int(rand, 1, Math.max(1, bMax)));
       return {
         skill,
         difficulty,
-        prompt: `${x} + ${y}`,
-        spoken: `What is ${x} plus ${y}?`,
-        answer: x + y,
+        prompt: `${a} + ${b}`,
+        spoken: pick(rand, [
+          `What is ${a} plus ${b}?`,
+          `${a} plus ${b} — what does that make?`,
+          `Add them up: ${a} and ${b}!`,
+        ]),
+        answer: a + b,
+        hint: `Start at ${a}, then count up ${b} more on your fingers.`,
       };
     }
     case 'sub10': {
@@ -101,8 +108,13 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${a} − ${b}`,
-        spoken: `What is ${a} take away ${b}?`,
+        spoken: pick(rand, [
+          `What is ${a} take away ${b}?`,
+          `You have ${a}, and ${b} hop away. How many are left?`,
+          `${a} minus ${b} — what's left?`,
+        ]),
         answer: a - b,
+        hint: `Start at ${a} and count backwards ${b} times: ${a - 1}...`,
       };
     }
     case 'doubles': {
@@ -111,8 +123,13 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${n} + ${n}`,
-        spoken: `Double ${n}! What is ${n} plus ${n}?`,
+        spoken: pick(rand, [
+          `Double ${n}! What is ${n} plus ${n}?`,
+          `Two groups of ${n} — what do they make together?`,
+          `What's ${n} plus another ${n}?`,
+        ]),
         answer: n + n,
+        hint: `Hold up ${n} fingers on each hand, then count them all.`,
       };
     }
     case 'maketen': {
@@ -121,8 +138,13 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${part} + ? = 10`,
-        spoken: `${part} plus what makes ten?`,
+        spoken: pick(rand, [
+          `${part} plus what makes ten?`,
+          `How many more does ${part} need to reach ten?`,
+          `Fill it up to ten: ${part} and how many more?`,
+        ]),
         answer: 10 - part,
+        hint: `Hold up ${part} fingers — the fingers still down are the answer!`,
       };
     }
     case 'add20': {
@@ -132,8 +154,12 @@ export function generateProblem(
           skill,
           difficulty,
           prompt: `10 + ${b}`,
-          spoken: `What is ten plus ${b}?`,
+          spoken: pick(rand, [
+            `What is ten plus ${b}?`,
+            `A ten and ${b} ones — what number is that?`,
+          ]),
           answer: 10 + b,
+          hint: `Adding to ten is easy: ten plus ${b} is just "${b}teen" — one ten and ${b} ones.`,
         };
       }
       const a = int(rand, 6, 9);
@@ -142,8 +168,12 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${a} + ${b}`,
-        spoken: `Big one! What is ${a} plus ${b}?`,
+        spoken: pick(rand, [
+          `Big one! What is ${a} plus ${b}?`,
+          `Here's a tough one: ${a} plus ${b}!`,
+        ]),
         answer: a + b,
+        hint: `Make a ten first! ${a} needs ${10 - a} more to make ten. Take ${10 - a} from the ${b}, then add what's left.`,
       };
     }
     case 'skip': {
@@ -154,8 +184,12 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${seq.join(', ')}, ?`,
-        spoken: `What comes next? ${seq.join(', ')}...`,
+        spoken: pick(rand, [
+          `What comes next? ${seq.join(', ')}...`,
+          `Keep the pattern going: ${seq.join(', ')}...`,
+        ]),
         answer: start + step * 3,
+        hint: `It's counting by ${step}s! Say ${seq[2]}, then count ${step} more.`,
       };
     }
     case 'groups': {
@@ -165,8 +199,13 @@ export function generateProblem(
         skill,
         difficulty,
         prompt: `${n} friends × ${legs} legs`,
-        spoken: `${n} creatures, and each one has ${legs} legs. How many legs all together?`,
+        spoken: pick(rand, [
+          `${n} creatures, and each one has ${legs} legs. How many legs all together?`,
+          `Count the legs! ${n} creatures with ${legs} legs each.`,
+          `Each of those ${n} creatures has ${legs} legs. What's the total?`,
+        ]),
         answer: n * legs,
+        hint: `Count by ${legs}s, once for each creature: ${legs}, ${legs * 2}...`,
         stageClones: n,
         countLegs: true,
       };
@@ -182,8 +221,13 @@ export function generateDefend(power: number, rand: () => number = Math.random):
     skill: 'maketen',
     difficulty: 1,
     prompt: `${part} + ? = ${total}`,
-    spoken: `It attacks with ${total}! Block it: ${part} plus what makes ${total}?`,
+    spoken: pick(rand, [
+      `It attacks with ${total}! Block it: ${part} plus what makes ${total}?`,
+      `Incoming ${total}! Quick — ${part} and how many more make ${total}?`,
+      `A power ${total} attack! Finish the shield: ${part} plus what is ${total}?`,
+    ]),
     answer: total - part,
+    hint: `Start at ${part} and count up until you reach ${total} — count how many hops it takes.`,
   };
 }
 

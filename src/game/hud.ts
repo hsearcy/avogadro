@@ -51,6 +51,7 @@ export class Hud {
           <div class="m-prompt" data-el="prompt"></div>
           <button class="pill m-replay" type="button">🔊</button>
         </div>
+        <div class="m-hint" data-el="hintLine" hidden></div>
         <div class="m-answer" data-el="answer">&nbsp;</div>
         <div class="m-pad" data-el="pad"></div>
       </div>
@@ -126,9 +127,16 @@ export class Hud {
 
   showProblem(prompt: string): void {
     this.clearAnswer();
+    this.setHint(null);
     this.els.prompt.textContent = prompt;
     this.els.problem.hidden = false;
     this.els.moves.hidden = true;
+  }
+
+  /** Strategy guidance shown inside the problem card after a miss. */
+  setHint(text: string | null): void {
+    this.els.hintLine.hidden = text === null;
+    if (text !== null) this.els.hintLine.textContent = text;
   }
 
   hideProblem(): void {

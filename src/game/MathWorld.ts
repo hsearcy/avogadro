@@ -7,14 +7,15 @@ import { randomGenome, applyEvolution, type Genome, type BodyPlan } from '../cha
 import { evolutionStage, SKILLS } from '../shared/problems';
 import { PALETTES } from '../art/palette';
 import { DustPool } from '../fx/particles';
+import { ImpactFx } from '../fx/impact';
 import { ShadowPool, createGround, createSky } from './env';
 import { GameStore, type CreatureRecord } from './api';
 import { Hud } from './hud';
 import { Battle } from './battle';
 import { speak, sfx } from './audio';
 
-const ARENA = 4.5;
-const WILD_COUNT = 4;
+const ARENA = 18; // wander bounds — a real meadow, not a pen
+const WILD_COUNT = 8;
 const MAX_FRIENDS = 5;
 
 const NAME_POOLS: Record<BodyPlan, string[]> = {
@@ -38,6 +39,7 @@ export class MathWorld {
   private readonly loop: Loop;
   private readonly controls: OrbitControls;
   private readonly dust: DustPool;
+  private readonly impact: ImpactFx;
   private readonly shadows: ShadowPool;
   private readonly store = new GameStore();
   private readonly hud: Hud;
@@ -50,9 +52,11 @@ export class MathWorld {
   private battle: Battle | null = null;
 
   private readonly camTarget = new THREE.Vector3(0, 0.6, 0);
-  private camDist = 9;
   private shake = 0;
   private encounterCooldown = 0;
+  private timeScale = 1; // hit-stop
+  private battleCamT = 0; // auto-framing ease-in budget
+  private userOrbited = false;
   private frameCount = 0;
   private downAt = 0;
   private readonly downPos = new THREE.Vector2();
@@ -66,15 +70,18 @@ export class MathWorld {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.minDistance = 2.2;
-    this.controls.maxDistance = 14;
+    this.controls.maxDistance = 24;
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.enablePan = false;
     this.controls.target.copy(this.camTarget);
 
     this.scene.add(createSky(), createGround());
     this.dust = new DustPool();
+    this.impact = new ImpactFx();
     this.shadows = new ShadowPool(24);
-    this.scene.add(this.dust.mesh, this.shadows.mesh);
+    this.scene.add(this.dust.mesh, this.impact.group, this.shadows.mesh);
+    // Once the player grabs the camera mid-battle, the auto-framing lets go.
+    this.controls.addEventListener('start', () => (this.userOrbited = true));
 
     this.hud = new Hud({
       onDigit: (d) => this.hud.digit(d),
@@ -139,6 +146,7 @@ export class MathWorld {
     this.buddyRecord = record;
     this.buddy = this.makeCharacter(this.genomeFor(record));
     this.buddy.controlled = true;
+    this.buddy.speedScale = 1.6; // the hero hustles
     this.buddy.placeAt(prev ?? _v.set(0, 0, 1));
     this.buddy.commandTo(this.buddy.position);
     this.dust.burst(this.buddy.position, 1);
@@ -148,9 +156,14 @@ export class MathWorld {
   private spawnWild(): void {
     const genome = randomGenome();
     const c = this.makeCharacter(genome);
+    // Scatter within reach of the buddy but never on top of them.
+    const around = this.buddy?.position ?? _v.set(0, 0, 0);
     const a = Math.random() * Math.PI * 2;
-    const r = ARENA * (0.55 + Math.random() * 0.4);
-    c.placeAt(_v.set(Math.cos(a) * r, genome.plan === 'flyer' ? 1.3 : 0, Math.sin(a) * r));
+    const r = 4 + Math.random() * 9;
+    _v2cam.set(around.x + Math.cos(a) * r, genome.plan === 'flyer' ? 1.3 : 0, around.z + Math.sin(a) * r);
+    const fromCenter = Math.hypot(_v2cam.x, _v2cam.z);
+    if (fromCenter > ARENA) _v2cam.multiplyScalar(ARENA / fromCenter);
+    c.placeAt(_v2cam);
     this.wilds.push(c);
   }
 
@@ -192,9 +205,16 @@ export class MathWorld {
         this.removeCharacter(c);
       },
       dust: (pos, s) => this.dust.burst(pos, s),
+      sparks: (pos, s, color) => this.dust.sparks(pos, s, color),
+      ring: (pos, color, big) => this.impact.ring(pos, color, big),
+      flash: (css, s) => this.impact.flash(css, s),
+      shieldPop: (pos, r) => this.impact.shieldPop(pos, r),
+      hitStop: () => (this.timeScale = 0.08),
       shake: (s) => (this.shake = Math.min(0.6, this.shake + s * 0.15)),
       onEnd: (result) => this.endBattle(wild, wildName, result),
     });
+    this.battleCamT = 0;
+    this.userOrbited = false;
     // Shoo bystanders out of the battle bubble and keep them out.
     for (const c of [...this.wilds, ...this.friends]) {
       c.avoid = { point: this.battle.center, radius: 4 };
@@ -239,12 +259,16 @@ export class MathWorld {
   }
 
   // --------------------------------------------------------------- update
-  private readonly update = (dt: number): void => {
+  private readonly update = (realDt: number): void => {
     this.frameCount++;
     if (resizeRenderer(this.renderer, this.camera)) {
       this.camera.fov = this.camera.aspect < 0.9 ? 58 : 40;
       this.camera.updateProjectionMatrix();
     }
+
+    // Hit-stop: simulation crawls for a beat, camera stays responsive.
+    this.timeScale += (1 - this.timeScale) * Math.min(1, realDt * 6);
+    const dt = realDt * this.timeScale;
 
     this.battle?.update(dt);
 
@@ -259,6 +283,7 @@ export class MathWorld {
     }
     this.shadows.commit(shadowIdx);
     this.dust.update(dt);
+    this.impact.update(dt);
 
     // Keep bystanders shooed out of an active battle bubble.
     if (this.battle) {
@@ -283,36 +308,34 @@ export class MathWorld {
       }
     }
 
-    // Camera: frame the battle side-on, otherwise follow the buddy.
+    // Camera: the target always follows the action, but the ORBIT is the
+    // player's — auto-framing only eases in at battle start, and lets go the
+    // moment they drag.
     if (this.battle) {
       _v.copy(this.battle.center).setY(0.7);
-      this.camTarget.lerp(_v, Math.min(1, dt * 3));
-      // Perpendicular to the fight axis, on whichever side the camera already is.
-      const axis = this.battle.axis;
-      _v.set(axis.z, 0, -axis.x);
-      _v2cam.subVectors(this.camera.position, this.camTarget);
-      if (_v.dot(_v2cam) < 0) _v.negate();
-      const dist = 6.4 + this.battle.cloneCount * 0.5;
-      _v.multiplyScalar(dist).add(this.camTarget);
-      _v.y = 2.7 + this.battle.cloneCount * 0.3;
-      this.camera.position.lerp(_v, Math.min(1, dt * 1.8));
+      this.camTarget.lerp(_v, Math.min(1, realDt * 3));
+      this.battleCamT += realDt;
+      // Auto-frame side-on at battle start, and again whenever a countable
+      // crowd is staged — but never fight the player once they grab the orbit.
+      if (!this.userOrbited && (this.battleCamT < 2.2 || this.battle.cloneCount > 0)) {
+        const axis = this.battle.axis;
+        _v.set(axis.z, 0, -axis.x);
+        _v2cam.subVectors(this.camera.position, this.camTarget);
+        if (_v.dot(_v2cam) < 0) _v.negate();
+        const dist = 7.2 + this.battle.cloneCount * 0.55;
+        _v.multiplyScalar(dist).add(this.camTarget);
+        _v.y = 3.1 + this.battle.cloneCount * 0.35;
+        this.camera.position.lerp(_v, Math.min(1, realDt * 1.8));
+      }
     } else if (this.buddy) {
       _v.copy(this.buddy.position).setY(this.buddy.position.y + 0.6);
-      this.camTarget.lerp(_v, Math.min(1, dt * 3));
-      this.camDist += (8.5 - this.camDist) * Math.min(1, dt * 1.2);
-      _v.subVectors(this.camera.position, this.camTarget);
-      const len = _v.length();
-      if (len > 0.01) {
-        this.camera.position
-          .copy(this.camTarget)
-          .addScaledVector(_v.divideScalar(len), len + (this.camDist - len) * Math.min(1, dt * 2));
-      }
+      this.camTarget.lerp(_v, Math.min(1, realDt * 3));
     }
     this.controls.target.copy(this.camTarget);
     this.controls.update();
 
     if (this.shake > 0.001) {
-      this.shake *= Math.max(0, 1 - dt * 7);
+      this.shake *= Math.max(0, 1 - realDt * 7);
       this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.1;
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.1;
     }
@@ -338,7 +361,7 @@ export class MathWorld {
     const hit = _ray.intersectPlane(_plane, _v);
     if (!hit) return;
     const r = Math.hypot(hit.x, hit.z);
-    if (r > ARENA + 1) hit.multiplyScalar((ARENA + 1) / r);
+    if (r > ARENA + 2) hit.multiplyScalar((ARENA + 2) / r);
     this.buddy.commandTo(hit);
     this.dust.burst(hit, 0.3);
   };

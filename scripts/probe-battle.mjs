@@ -25,6 +25,7 @@ await page.screenshot({ path: 'shots/m-battle-moves.png' });
 // play the battle to completion: always answer correctly, pick the big move
 const t0 = Date.now();
 let shotTaken = false;
+let impactShot = false, shieldShot = false;
 while (Date.now() - t0 < 120000) {
   const d = await D();
   if (!d.battle) break;
@@ -38,7 +39,10 @@ while (Date.now() - t0 < 120000) {
       await page.locator(`.m-key-num >> text="${ch}"`).first().click();
       await page.waitForTimeout(120);
     }
+    const wasDefend = d.phase === 'defend';
     await page.locator('.m-key-go').click();
+    if (!impactShot && !wasDefend) { await page.waitForTimeout(620); await page.screenshot({ path: 'shots/m-impact.png' }); impactShot = true; }
+    if (!shieldShot && wasDefend) { await page.waitForTimeout(700); await page.screenshot({ path: 'shots/m-shield.png' }); shieldShot = true; }
     await page.waitForTimeout(600);
   } else {
     await page.waitForTimeout(300);
