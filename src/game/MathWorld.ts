@@ -9,6 +9,7 @@ import { PALETTES } from '../art/palette';
 import { DustPool } from '../fx/particles';
 import { ImpactFx } from '../fx/impact';
 import { ShadowPool, createGround, createSky } from './env';
+import { scatterProps, type Props } from './props';
 import { GameStore, type CreatureRecord } from './api';
 import { Hud } from './hud';
 import { Battle } from './battle';
@@ -41,6 +42,7 @@ export class MathWorld {
   private readonly dust: DustPool;
   private readonly impact: ImpactFx;
   private readonly shadows: ShadowPool;
+  private readonly props: Props;
   private readonly store = new GameStore();
   private readonly hud: Hud;
 
@@ -76,6 +78,8 @@ export class MathWorld {
     this.controls.target.copy(this.camTarget);
 
     this.scene.add(createSky(), createGround());
+    this.props = scatterProps(ARENA);
+    this.scene.add(this.props.group);
     this.dust = new DustPool();
     this.impact = new ImpactFx();
     this.shadows = new ShadowPool(24);
@@ -124,6 +128,7 @@ export class MathWorld {
       },
       ARENA,
     );
+    c.obstacles = this.props.obstacles;
     this.scene.add(c.rig.group);
     return c;
   }
@@ -156,15 +161,38 @@ export class MathWorld {
   private spawnWild(): void {
     const genome = randomGenome();
     const c = this.makeCharacter(genome);
-    // Scatter within reach of the buddy but never on top of them.
-    const around = this.buddy?.position ?? _v.set(0, 0, 0);
-    const a = Math.random() * Math.PI * 2;
-    const r = 4 + Math.random() * 9;
-    _v2cam.set(around.x + Math.cos(a) * r, genome.plan === 'flyer' ? 1.3 : 0, around.z + Math.sin(a) * r);
-    const fromCenter = Math.hypot(_v2cam.x, _v2cam.z);
-    if (fromCenter > ARENA) _v2cam.multiplyScalar(ARENA / fromCenter);
-    c.placeAt(_v2cam);
+    c.placeAt(this.openSpot(genome.plan === 'flyer' ? 1.3 : 0));
     this.wilds.push(c);
+  }
+
+  /** Rejection-sample a spawn point far from everyone and outside obstacles. */
+  private openSpot(y: number): THREE.Vector3 {
+    const around = this.buddy?.position ?? _v.set(0, 0, 0);
+    let best = new THREE.Vector3();
+    let bestScore = -Infinity;
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 5 + Math.random() * 11;
+      const x = around.x + Math.cos(a) * r;
+      const z = around.z + Math.sin(a) * r;
+      const fromCenter = Math.hypot(x, z);
+      const cx = fromCenter > ARENA ? (x * ARENA) / fromCenter : x;
+      const cz = fromCenter > ARENA ? (z * ARENA) / fromCenter : z;
+      let score = Infinity;
+      for (const other of [this.buddy, ...this.wilds, ...this.friends]) {
+        if (!other) continue;
+        score = Math.min(score, Math.hypot(cx - other.position.x, cz - other.position.z));
+      }
+      for (const o of this.props.obstacles) {
+        if (Math.hypot(cx - o.x, cz - o.z) < o.r + 1) score = -1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best.set(cx, y, cz);
+      }
+      if (score >= 4.5) break; // comfortably spread — good enough
+    }
+    return best;
   }
 
   private nameFor(c: Character): string {
@@ -362,6 +390,7 @@ export class MathWorld {
     if (!hit) return;
     const r = Math.hypot(hit.x, hit.z);
     if (r > ARENA + 2) hit.multiplyScalar((ARENA + 2) / r);
+    this.buddy.pushOutOfObstacles(hit);
     this.buddy.commandTo(hit);
     this.dust.burst(hit, 0.3);
   };
@@ -417,6 +446,8 @@ export class MathWorld {
       if (c) this.removeCharacter(c);
     }
     this.dust.dispose();
+    this.impact.dispose();
+    this.props.dispose();
     this.shadows.dispose();
     this.controls.dispose();
     this.renderer.dispose();

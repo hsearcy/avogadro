@@ -40,6 +40,8 @@ export class Character {
   faceHeading: number | null = null;
   /** Keep-out zone (battle bubble) honored when picking wander targets. */
   avoid: { point: THREE.Vector3; radius: number } | null = null;
+  /** Static keep-outs (tree trunks, boulders) shared by the whole world. */
+  obstacles: readonly { x: number; z: number; r: number }[] = [];
   /** Movement speed multiplier (the player's buddy moves faster). */
   speedScale = 1;
 
@@ -149,9 +151,25 @@ export class Character {
         this.target.copy(this.avoid.point).addScaledVector(_v.normalize(), this.avoid.radius + 0.5);
       }
     }
+    if (this.genome.plan !== 'flyer') this.pushOutOfObstacles(this.target);
     if (this.genome.plan === 'flyer') this.target.y = 0.9 + this.rand() * 1.4;
     this.idleTime = 0;
     this.lookAtCamera = this.rand() < 0.4 ? 2 + this.rand() * 2 : 0;
+  }
+
+  /** Nudge a ground point out of any static obstacle circle. */
+  pushOutOfObstacles(p: THREE.Vector3): void {
+    for (const o of this.obstacles) {
+      const dx = p.x - o.x;
+      const dz = p.z - o.z;
+      const d = Math.hypot(dx, dz);
+      const min = o.r + 0.35;
+      if (d < min) {
+        const s = d < 1e-3 ? 0 : min / d;
+        p.x = d < 1e-3 ? o.x + min : o.x + dx * s;
+        p.z = d < 1e-3 ? o.z : o.z + dz * s;
+      }
+    }
   }
 
   /** Accelerate toward target on the ground plane; returns distance left. */

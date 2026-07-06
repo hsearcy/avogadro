@@ -128,7 +128,7 @@ const FLAG_BLOB = 0;
 const FLAG_FLAT = 1;
 const FLAG_GEO = 2;
 
-function tagPart(
+export function tagPart(
   geo: THREE.BufferGeometry,
   boneId: number,
   color: THREE.Color,
@@ -145,7 +145,7 @@ function tagPart(
   return geo;
 }
 
-function sphereGeo(r: number): THREE.BufferGeometry {
+export function sphereGeo(r: number): THREE.BufferGeometry {
   return new THREE.SphereGeometry(r, 14, 10);
 }
 
