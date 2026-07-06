@@ -38,23 +38,24 @@ export function createSky(): THREE.Mesh {
 export function createGround(radius = 90): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
-      inner: { value: new THREE.Color(0xbfe8b8) },
-      outer: { value: new THREE.Color(0x8fcf9f) },
-      dotCol: { value: new THREE.Color(0xa9dda6) },
+      inner: { value: new THREE.Color(0xb5e3ae) },
+      dotCol: { value: new THREE.Color(0xa2d69f) },
     },
     vertexShader: /* glsl */ `
       varying vec2 vPos;
       void main() {
-        vPos = position.xy;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        // World-anchored pattern: the disc slides under the player but the
+        // dots stay put, so the meadow reads as endless.
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vPos = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 inner; uniform vec3 outer; uniform vec3 dotCol;
+      uniform vec3 inner; uniform vec3 dotCol;
       varying vec2 vPos;
       void main() {
-        float r = length(vPos);
-        vec3 col = mix(inner, outer, smoothstep(8.0, 60.0, r));
+        vec3 col = inner;
         // Sparse toon dots all over the meadow.
         vec2 cell = fract(vPos * 0.7) - 0.5;
         float d = smoothstep(0.16, 0.13, length(cell));

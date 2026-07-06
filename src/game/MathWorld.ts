@@ -9,14 +9,14 @@ import { PALETTES } from '../art/palette';
 import { DustPool } from '../fx/particles';
 import { ImpactFx } from '../fx/impact';
 import { ShadowPool, createGround, createSky } from './env';
-import { scatterProps, type Props } from './props';
+import { ChunkedProps } from './props';
+import { SpellFx } from '../fx/spells';
 import { GameStore, type CreatureRecord } from './api';
 import { Hud } from './hud';
 import { Battle } from './battle';
 import { speak, sfx } from './audio';
 
-const ARENA = 18; // wander bounds — a real meadow, not a pen
-const WILD_COUNT = 8;
+const WILD_COUNT = 6;
 const MAX_FRIENDS = 5;
 
 const NAME_POOLS: Record<BodyPlan, string[]> = {
@@ -42,7 +42,10 @@ export class MathWorld {
   private readonly dust: DustPool;
   private readonly impact: ImpactFx;
   private readonly shadows: ShadowPool;
-  private readonly props: Props;
+  private readonly props = new ChunkedProps();
+  private readonly spells: SpellFx;
+  private ground!: THREE.Mesh;
+  private sky!: THREE.Mesh;
   private readonly store = new GameStore();
   private readonly hud: Hud;
 
@@ -77,13 +80,16 @@ export class MathWorld {
     this.controls.enablePan = false;
     this.controls.target.copy(this.camTarget);
 
-    this.scene.add(createSky(), createGround());
-    this.props = scatterProps(ARENA);
+    this.sky = createSky();
+    this.ground = createGround();
+    this.scene.add(this.sky, this.ground);
+    this.props.update(new THREE.Vector3());
     this.scene.add(this.props.group);
     this.dust = new DustPool();
     this.impact = new ImpactFx();
+    this.spells = new SpellFx((pos, color) => this.dust.wisp(pos, color));
     this.shadows = new ShadowPool(24);
-    this.scene.add(this.dust.mesh, this.impact.group, this.shadows.mesh);
+    this.scene.add(this.dust.mesh, this.impact.group, this.spells.group, this.shadows.mesh);
     // Once the player grabs the camera mid-battle, the auto-framing lets go.
     this.controls.addEventListener('start', () => (this.userOrbited = true));
 
@@ -126,7 +132,6 @@ export class MathWorld {
         dust: (pos, s) => this.dust.burst(pos, s),
         shake: (s) => (this.shake = Math.min(0.5, this.shake + s * 0.12)),
       },
-      ARENA,
     );
     c.obstacles = this.props.obstacles;
     this.scene.add(c.rig.group);
@@ -165,6 +170,22 @@ export class MathWorld {
     this.wilds.push(c);
   }
 
+  /** Wilds left far behind quietly respawn ahead — fresh content as you roam. */
+  private relocateStragglers(dt: number): void {
+    this.relocateTimer -= dt;
+    if (this.relocateTimer > 0 || this.battle || !this.buddy) return;
+    this.relocateTimer = 2;
+    for (const w of this.wilds) {
+      const d = Math.hypot(w.position.x - this.buddy.position.x, w.position.z - this.buddy.position.z);
+      if (d > 26) {
+        w.placeAt(this.openSpot(w.genome.plan === 'flyer' ? 1.3 : 0));
+        this.dust.burst(w.position, 1);
+      }
+    }
+  }
+
+  private relocateTimer = 2;
+
   /** Rejection-sample a spawn point far from everyone and outside obstacles. */
   private openSpot(y: number): THREE.Vector3 {
     const around = this.buddy?.position ?? _v.set(0, 0, 0);
@@ -173,11 +194,8 @@ export class MathWorld {
     for (let attempt = 0; attempt < 14; attempt++) {
       const a = Math.random() * Math.PI * 2;
       const r = 5 + Math.random() * 11;
-      const x = around.x + Math.cos(a) * r;
-      const z = around.z + Math.sin(a) * r;
-      const fromCenter = Math.hypot(x, z);
-      const cx = fromCenter > ARENA ? (x * ARENA) / fromCenter : x;
-      const cz = fromCenter > ARENA ? (z * ARENA) / fromCenter : z;
+      const cx = around.x + Math.cos(a) * r;
+      const cz = around.z + Math.sin(a) * r;
       let score = Infinity;
       for (const other of [this.buddy, ...this.wilds, ...this.friends]) {
         if (!other) continue;
@@ -235,6 +253,8 @@ export class MathWorld {
       dust: (pos, s) => this.dust.burst(pos, s),
       sparks: (pos, s, color) => this.dust.sparks(pos, s, color),
       ring: (pos, color, big) => this.impact.ring(pos, color, big),
+      castSpell: (from, to, theme, onImpact) => this.spells.cast(from, to, theme, onImpact),
+      boom: (pos, color) => this.impact.boom(pos, color),
       flash: (css, s) => this.impact.flash(css, s),
       shieldPop: (pos, r) => this.impact.shieldPop(pos, r),
       hitStop: () => (this.timeScale = 0.08),
@@ -312,6 +332,16 @@ export class MathWorld {
     this.shadows.commit(shadowIdx);
     this.dust.update(dt);
     this.impact.update(dt);
+    this.spells.update(dt, this.frameCount / 60);
+
+    // Endless meadow: terrain streams in around the buddy; the ground disc
+    // and sky dome quietly follow (their patterns are world-anchored).
+    if (this.buddy) {
+      this.props.update(this.buddy.position);
+      this.ground.position.set(this.buddy.position.x, 0, this.buddy.position.z);
+      this.sky.position.set(this.buddy.position.x, 0, this.buddy.position.z);
+      this.relocateStragglers(dt);
+    }
 
     // Keep bystanders shooed out of an active battle bubble.
     if (this.battle) {
@@ -388,8 +418,6 @@ export class MathWorld {
     _ray.direction.set(ndc.x, ndc.y, 0.5).unproject(this.camera).sub(_ray.origin).normalize();
     const hit = _ray.intersectPlane(_plane, _v);
     if (!hit) return;
-    const r = Math.hypot(hit.x, hit.z);
-    if (r > ARENA + 2) hit.multiplyScalar((ARENA + 2) / r);
     this.buddy.pushOutOfObstacles(hit);
     this.buddy.commandTo(hit);
     this.dust.burst(hit, 0.3);
@@ -420,6 +448,14 @@ export class MathWorld {
       get renderer() {
         return self.renderer.info.render;
       },
+      /** Test hook: send the buddy to a world position. */
+      walkTo(x: number, z: number) {
+        self.buddy?.commandTo(new THREE.Vector3(x, 0, z));
+        return !!self.buddy;
+      },
+      get buddyPos() {
+        return self.buddy ? { x: self.buddy.position.x, z: self.buddy.position.z } : null;
+      },
       /** Test hook: march the buddy straight at the nearest wild. */
       walkToNearestWild() {
         if (!self.buddy || self.wilds.length === 0) return false;
@@ -447,6 +483,7 @@ export class MathWorld {
     }
     this.dust.dispose();
     this.impact.dispose();
+    this.spells.dispose();
     this.props.dispose();
     this.shadows.dispose();
     this.controls.dispose();

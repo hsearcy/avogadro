@@ -155,66 +155,106 @@ function addFlower(c: PropCluster, x: number, z: number, r: () => number): void 
   );
 }
 
-export interface Props {
+const CHUNK = 14; // world units per terrain chunk
+const VIEW_CHUNKS = 2; // Chebyshev radius of live chunks around the buddy
+
+interface Chunk {
   group: THREE.Group;
-  /** circles creatures should not stand inside (tree trunks, boulders) */
   obstacles: { x: number; z: number; r: number }[];
   dispose(): void;
 }
 
-/**
- * Scatter furniture over the meadow in wedge-shaped clusters (one draw pair
- * each). The center stays clear so battles always have room.
- */
-export function scatterProps(worldRadius: number, seed = 20260706): Props {
-  const r = rng(seed);
-  const group = new THREE.Group();
-  const disposers: (() => void)[] = [];
-  const obstacles: Props['obstacles'] = [];
-  const SECTORS = 8;
+/** Deterministic per-chunk content: same coordinates always grow the same trees. */
+function buildChunk(cx: number, cz: number, worldSeed: number): Chunk | null {
+  const r = rng(((cx * 73856093) ^ (cz * 19349663) ^ worldSeed) >>> 0);
+  const cluster = new PropCluster();
+  const obstacles: Chunk['obstacles'] = [];
+  const place = () => [
+    (cx + 0.08 + r() * 0.84) * CHUNK,
+    (cz + 0.08 + r() * 0.84) * CHUNK,
+  ] as const;
 
-  for (let s = 0; s < SECTORS; s++) {
-    const cluster = new PropCluster();
-    const a0 = (s / SECTORS) * Math.PI * 2;
-    const place = (minR: number, maxR: number) => {
-      const a = a0 + r() * (Math.PI * 2) / SECTORS;
-      const rad = minR + r() * (maxR - minR);
-      return [Math.cos(a) * rad, Math.sin(a) * rad] as const;
-    };
-
-    // 1-2 trees per sector, out past mid-field.
-    const trees = 1 + Math.floor(r() * 2);
-    for (let i = 0; i < trees; i++) {
-      const [x, z] = place(worldRadius * 0.45, worldRadius * 1.15);
-      addTree(cluster, x, z, r);
-      obstacles.push({ x, z, r: 0.7 });
-    }
-    if (r() < 0.8) {
-      const [x, z] = place(worldRadius * 0.3, worldRadius * 1.1);
+  const trees = Math.floor(r() * 3); // 0-2
+  for (let i = 0; i < trees; i++) {
+    const [x, z] = place();
+    // Keep the spawn area airy so first battles have room.
+    if (Math.hypot(x, z) < 6) continue;
+    addTree(cluster, x, z, r);
+    obstacles.push({ x, z, r: 0.7 });
+  }
+  if (r() < 0.55) {
+    const [x, z] = place();
+    if (Math.hypot(x, z) >= 5) {
       addRock(cluster, x, z, r);
       obstacles.push({ x, z, r: 0.9 });
     }
-    if (r() < 0.9) {
-      const [x, z] = place(worldRadius * 0.25, worldRadius);
-      addBush(cluster, x, z, r);
-    }
-    for (let i = 0; i < 3 + Math.floor(r() * 3); i++) {
-      const [x, z] = place(worldRadius * 0.15, worldRadius);
-      addFlower(cluster, x, z, r);
-    }
+  }
+  if (r() < 0.7) {
+    const [x, z] = place();
+    addBush(cluster, x, z, r);
+  }
+  const flowers = 2 + Math.floor(r() * 4);
+  for (let i = 0; i < flowers; i++) {
+    const [x, z] = place();
+    addFlower(cluster, x, z, r);
+  }
+  if (cluster.empty) return null;
+  const built = cluster.build();
+  return { group: built.group, obstacles, dispose: built.dispose };
+}
 
-    if (!cluster.empty) {
-      const built = cluster.build();
-      group.add(built.group);
-      disposers.push(built.dispose);
+/**
+ * Infinite meadow furniture: deterministic chunks stream in around the buddy
+ * as it roams and are disposed when left far behind. `obstacles` is a stable
+ * array reference, rebuilt in place, so creatures can hold onto it.
+ */
+export class ChunkedProps {
+  readonly group = new THREE.Group();
+  readonly obstacles: { x: number; z: number; r: number }[] = [];
+  private readonly chunks = new Map<string, Chunk | null>();
+  private lastCx = Infinity;
+  private lastCz = Infinity;
+
+  constructor(private readonly worldSeed = 20260706) {}
+
+  update(center: THREE.Vector3): void {
+    const cx = Math.floor(center.x / CHUNK);
+    const cz = Math.floor(center.z / CHUNK);
+    if (cx === this.lastCx && cz === this.lastCz) return;
+    this.lastCx = cx;
+    this.lastCz = cz;
+
+    const needed = new Set<string>();
+    for (let dx = -VIEW_CHUNKS; dx <= VIEW_CHUNKS; dx++) {
+      for (let dz = -VIEW_CHUNKS; dz <= VIEW_CHUNKS; dz++) {
+        needed.add(`${cx + dx},${cz + dz}`);
+      }
+    }
+    for (const [key, chunk] of this.chunks) {
+      if (!needed.has(key)) {
+        if (chunk) {
+          this.group.remove(chunk.group);
+          chunk.dispose();
+        }
+        this.chunks.delete(key);
+      }
+    }
+    for (const key of needed) {
+      if (!this.chunks.has(key)) {
+        const [kx, kz] = key.split(',').map(Number);
+        const chunk = buildChunk(kx, kz, this.worldSeed);
+        this.chunks.set(key, chunk);
+        if (chunk) this.group.add(chunk.group);
+      }
+    }
+    this.obstacles.length = 0;
+    for (const chunk of this.chunks.values()) {
+      if (chunk) this.obstacles.push(...chunk.obstacles);
     }
   }
 
-  return {
-    group,
-    obstacles,
-    dispose() {
-      disposers.forEach((d) => d());
-    },
-  };
+  dispose(): void {
+    for (const chunk of this.chunks.values()) chunk?.dispose();
+    this.chunks.clear();
+  }
 }

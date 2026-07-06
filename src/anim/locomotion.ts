@@ -76,7 +76,6 @@ export class Character {
   constructor(
     genome: Genome,
     private readonly fx: FxHooks,
-    private readonly arenaRadius = 4.5,
   ) {
     this.rig = new CharacterRig(genome);
     this.rand = rng(genome.seed ^ 0x9e3779b9);
@@ -136,13 +135,12 @@ export class Character {
   // -------------------------------------------------------------- steering
   private pickTarget(): void {
     if (this.controlled) return;
-    // Local wander: graze around the current spot instead of trekking the map.
+    // Local wander: graze around the current spot. The world is endless, so
+    // there is deliberately NO pull toward any center — that reads as herding.
     const a = this.rand() * Math.PI * 2;
     const r = 1.5 + this.rand() * 4;
     this.target
       .set(this.position.x + Math.cos(a) * r, 0, this.position.z + Math.sin(a) * r);
-    const fromCenter = Math.hypot(this.target.x, this.target.z);
-    if (fromCenter > this.arenaRadius) this.target.multiplyScalar(this.arenaRadius / fromCenter);
     if (this.avoid) {
       _v.subVectors(this.target, this.avoid.point).setY(0);
       const d = _v.length();

@@ -57,6 +57,27 @@ export class DustPool {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** One or two soft motes — projectile trails. */
+  wisp(center: THREE.Vector3, color: THREE.Color): void {
+    const n = 1 + (Math.random() < 0.4 ? 1 : 0);
+    for (let k = 0; k < n; k++) {
+      const p = this.puffs.find((x) => !x.alive);
+      if (!p) return;
+      const i = this.puffs.indexOf(p);
+      p.alive = true;
+      p.pos.set(
+        center.x + (Math.random() - 0.5) * 0.12,
+        center.y + (Math.random() - 0.5) * 0.12,
+        center.z + (Math.random() - 0.5) * 0.12,
+      );
+      p.vel.set((Math.random() - 0.5) * 0.4, 0.1 + Math.random() * 0.3, (Math.random() - 0.5) * 0.4);
+      p.maxLife = p.life = 0.3 + Math.random() * 0.2;
+      p.size = 0.04 + Math.random() * 0.04;
+      this.mesh.setColorAt(i, color);
+    }
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
   /** Confetti-style spray: faster, brighter, flies up and out. */
   sparks(center: THREE.Vector3, strength: number, color: THREE.Color): void {
     const n = Math.round(8 + strength * 10);

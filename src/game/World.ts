@@ -85,7 +85,7 @@ export class World {
     const char = new Character(genome, {
       dust: (pos, s) => this.dust.burst(pos, s),
       shake: (s) => (this.shake = Math.min(0.5, this.shake + s * 0.12)),
-    }, ARENA);
+    });
     const angle = Math.random() * Math.PI * 2;
     const r = Math.random() * ARENA * 0.7;
     char.placeAt(_v.set(Math.cos(angle) * r, genome.plan === 'flyer' ? 1.4 : 0, Math.sin(angle) * r));

@@ -9,6 +9,7 @@ import {
   type SkillId,
 } from '../shared/problems';
 import type { Hud } from './hud';
+import { SPELLS, type SpellTheme } from '../fx/spells';
 import type { GameStore } from './api';
 import { speak, sfx } from './audio';
 
@@ -19,6 +20,8 @@ export interface BattleHooks {
   despawn(c: Character): void;
   dust(pos: THREE.Vector3, strength: number): void;
   sparks(pos: THREE.Vector3, strength: number, color: THREE.Color): void;
+  castSpell(from: THREE.Vector3, to: THREE.Vector3, theme: SpellTheme, onImpact: () => void): void;
+  boom(pos: THREE.Vector3, color: THREE.Color): void;
   ring(pos: THREE.Vector3, color: THREE.Color, big: boolean): void;
   flash(cssColor: string, strength: number): void;
   shieldPop(pos: THREE.Vector3, radius: number): void;
@@ -32,6 +35,8 @@ type Phase =
   | 'choose'
   | 'solve'
   | 'attack'
+  | 'spellCharge'
+  | 'spellFly'
   | 'telegraph'
   | 'defend'
   | 'wildAttack'
@@ -39,12 +44,12 @@ type Phase =
   | 'ended';
 
 const EASY_MOVES = ['Bop', 'Boop', 'Sparkle Tap', 'Tickle'];
-const BIG_MOVES = ['Mega Bop', 'Thunder Stomp', 'Super Spin', 'Rainbow Slam'];
 const PRAISE = ['Yes!', 'Got it!', 'Wow!', 'Super!', 'Amazing!'];
 
 const _v = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const SHIELD_BLUE = new THREE.Color(0x7ec8ff);
+const _v2spell = new THREE.Vector3();
 
 /**
  * One turn-based encounter. Kind by design: wrong answers get a nudge and a
@@ -66,6 +71,7 @@ export class Battle {
   private mustType = false; // reveal mode: the answer was shown, type it to continue
   private defendOk = false;
   private skill: SkillId;
+  private spell: SpellTheme = SPELLS[0];
   private clones: Character[] = [];
   private readonly buddyPost = new THREE.Vector3();
   private readonly wildPost = new THREE.Vector3();
@@ -84,6 +90,8 @@ export class Battle {
     this.axis.copy(_dir);
     this.buddyPost.copy(this.center).addScaledVector(_dir, -1.15);
     this.wildPost.copy(this.center).addScaledVector(_dir, 1.15);
+    buddy.pushOutOfObstacles(this.buddyPost);
+    buddy.pushOutOfObstacles(this.wildPost);
 
     for (const c of [buddy, wild]) {
       c.controlled = true;
@@ -128,6 +136,23 @@ export class Battle {
       case 'attack':
         this.animateLunge(this.buddy, this.wild, () => this.onAttackLands());
         break;
+      case 'spellCharge':
+        // Wind-up: crouch, crackle with the spell's color, then loose the bolt.
+        if (this.t > 0.15 && this.t < 0.45 && Math.random() < 0.5) {
+          _v.copy(this.buddy.position).setY(this.buddy.position.y + this.buddy.genome.scale * 0.7);
+          this.hooks.sparks(_v, 0.3, this.spell.trail);
+        }
+        if (this.t >= 0.5) {
+          this.phase = 'spellFly';
+          this.t = 0;
+          this.buddy.impulseSquash(6); // release stretch
+          _v.copy(this.buddy.position).setY(this.buddy.position.y + this.buddy.genome.scale * 0.85);
+          _v2spell.copy(this.wild.position).setY(this.wild.position.y + this.wild.genome.scale * 0.5);
+          this.hooks.castSpell(_v, _v2spell, this.spell, () => this.onSpellImpact());
+        }
+        break;
+      case 'spellFly':
+        break; // the bolt is in the air; SpellFx calls us back on impact
       case 'wildAttack':
         this.animateLunge(this.wild, this.buddy, () => this.onWildAttackLands());
         break;
@@ -148,7 +173,8 @@ export class Battle {
     this.problem = generateProblem(this.skill, 1);
     this.bigProblem = generateProblem(this.skill, 2);
     const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
-    this.hooks.hud.showMoves(pick(EASY_MOVES), pick(BIG_MOVES));
+    this.spell = SPELLS[Math.floor(Math.random() * SPELLS.length)];
+    this.hooks.hud.showMoves(pick(EASY_MOVES), this.spell.name);
   }
 
   private startSolve(): void {
@@ -242,10 +268,35 @@ export class Battle {
   private beginAttack(): void {
     this.clearClones();
     this.hooks.hud.hideProblem();
-    this.phase = 'attack';
     this.t = 0;
-    this.lungeFrom.copy(this.buddy.position);
-    this.buddy.impulseSquash(-5);
+    if (this.moveDamage > 1) {
+      this.phase = 'spellCharge';
+      this.buddy.impulseSquash(-7); // deep crouch to charge
+    } else {
+      this.phase = 'attack';
+      this.lungeFrom.copy(this.buddy.position);
+      this.buddy.impulseSquash(-5);
+    }
+  }
+
+  /** The bolt lands: full pyrotechnics, then normal damage resolution. */
+  private onSpellImpact(): void {
+    if (this.phase !== 'spellFly') return;
+    const pos = this.wild.position;
+    _v.copy(pos).setY(pos.y + this.wild.genome.scale * 0.5);
+    this.hooks.boom(_v, this.spell.core);
+    this.hooks.ring(pos, this.spell.trail, true);
+    this.hooks.sparks(_v, 1.4, this.spell.trail);
+    this.hooks.sparks(_v, 0.8, this.spell.core);
+    this.hooks.dust(pos, 1.2);
+    this.hooks.flash(`#${this.spell.core.getHexString()}`, 0.45);
+    this.hooks.hitStop(0.12);
+    this.hooks.shake(0.6);
+    sfx.hit(true);
+    this.wild.impulseSquash(-10);
+    _dir.subVectors(this.wild.position, this.buddy.position).setY(0).normalize();
+    this.wild.hipKick(_v.copy(_dir).multiplyScalar(3).setY(1.8));
+    this.onAttackLands();
   }
 
   private onAttackLands(): void {

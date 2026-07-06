@@ -52,6 +52,9 @@ export class ImpactFx {
   private readonly shield: THREE.Mesh;
   private readonly shieldMat: THREE.ShaderMaterial;
   private shieldLife = 0;
+  private readonly boomMesh: THREE.Mesh;
+  private readonly boomMat: THREE.ShaderMaterial;
+  private boomLife = 0;
   private readonly flashEl: HTMLDivElement;
 
   constructor() {
@@ -101,10 +104,32 @@ export class ImpactFx {
     this.shield.frustumCulled = false;
     this.group.add(this.shield);
 
+    this.boomMat = this.shieldMatClone();
+    this.boomMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), this.boomMat);
+    this.boomMesh.visible = false;
+    this.boomMesh.frustumCulled = false;
+    this.group.add(this.boomMesh);
+
     this.flashEl = document.createElement('div');
     this.flashEl.style.cssText =
       'position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 0.28s ease-out;z-index:5;';
     document.body.appendChild(this.flashEl);
+  }
+
+  private shieldMatClone(): THREE.ShaderMaterial {
+    const m = this.shieldMat.clone();
+    m.uniforms.color.value = new THREE.Color(0xffffff);
+    m.uniforms.fade.value = 0;
+    return m;
+  }
+
+  /** Spell detonation: a hot sphere that balloons and pops. */
+  boom(pos: THREE.Vector3, color: THREE.Color): void {
+    this.boomLife = 0.4;
+    this.boomMat.uniforms.color.value.copy(color);
+    this.boomMesh.position.copy(pos);
+    this.boomMesh.scale.setScalar(0.3);
+    this.boomMesh.visible = true;
   }
 
   /** Ground shockwave ring in the striker's color. */
@@ -148,6 +173,13 @@ export class ImpactFx {
       r.mesh.scale.set(s, s, 1);
       r.mat.uniforms.fade.value = (1 - t) * 0.9;
     }
+    if (this.boomLife > 0) {
+      this.boomLife -= dt;
+      const t = 1 - Math.max(0, this.boomLife) / 0.4;
+      this.boomMesh.scale.setScalar(0.3 + t * 2.4);
+      this.boomMat.uniforms.fade.value = t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.88;
+      if (this.boomLife <= 0) this.boomMesh.visible = false;
+    }
     if (this.shieldLife > 0) {
       this.shieldLife -= dt;
       const t = 1 - Math.max(0, this.shieldLife) / 0.55;
@@ -162,6 +194,8 @@ export class ImpactFx {
     (this.rings[0]?.mesh.geometry as THREE.BufferGeometry | undefined)?.dispose();
     this.shield.geometry.dispose();
     this.shieldMat.dispose();
+    this.boomMesh.geometry.dispose();
+    this.boomMat.dispose();
     this.flashEl.remove();
   }
 }
