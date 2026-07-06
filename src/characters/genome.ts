@@ -58,6 +58,27 @@ export function rng(seed: number): () => number {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/**
+ * Mastery-driven growth: the same seed, visibly bigger and fancier. Stage 1
+ * adds presence (size, cheeks, a tail); stage 2 upgrades the silhouette
+ * (grander ears, bigger head and wings). Deterministic, so a saved creature
+ * always evolves the same way.
+ */
+export function applyEvolution(g: Genome, stage: 0 | 1 | 2): Genome {
+  if (stage === 0) return g;
+  const evolved: Genome = structuredClone(g);
+  evolved.scale = g.scale * (stage === 1 ? 1.14 : 1.3);
+  evolved.cheeks = true;
+  if (g.plan !== 'flyer') evolved.tail = true;
+  if (stage === 2) {
+    evolved.ears = g.ears === 'none' ? 'nub' : g.ears === 'nub' ? 'bunny' : g.ears;
+    evolved.head = { ...g.head, radius: g.head.radius * 1.08 };
+    evolved.wingSize = g.wingSize * 1.25;
+    evolved.eyes = { ...g.eyes, size: Math.min(0.22, g.eyes.size * 1.15) };
+  }
+  return evolved;
+}
+
 export function randomGenome(seed = (Math.random() * 0xffffffff) >>> 0, plan?: BodyPlan): Genome {
   const r = rng(seed);
   const pick = <T>(arr: T[]): T => arr[Math.floor(r() * arr.length)];

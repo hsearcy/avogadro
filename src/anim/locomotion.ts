@@ -34,6 +34,12 @@ export class Character {
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   heading = 0;
+  /** When true the wander brain never picks its own targets. */
+  controlled = false;
+  /** Idle-facing direction (radians) for staged scenes like battles. */
+  faceHeading: number | null = null;
+  /** Keep-out zone (battle bubble) honored when picking wander targets. */
+  avoid: { point: THREE.Vector3; radius: number } | null = null;
 
   private readonly gait: Gait;
   private readonly hips = new Spring3(90, 13);
@@ -125,9 +131,18 @@ export class Character {
 
   // -------------------------------------------------------------- steering
   private pickTarget(): void {
+    if (this.controlled) return;
     const a = this.rand() * Math.PI * 2;
     const r = Math.sqrt(this.rand()) * this.arenaRadius;
     this.target.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    if (this.avoid) {
+      _v.subVectors(this.target, this.avoid.point).setY(0);
+      const d = _v.length();
+      if (d < this.avoid.radius) {
+        if (d < 1e-3) _v.set(1, 0, 0);
+        this.target.copy(this.avoid.point).addScaledVector(_v.normalize(), this.avoid.radius + 0.5);
+      }
+    }
     if (this.genome.plan === 'flyer') this.target.y = 0.9 + this.rand() * 1.4;
     this.idleTime = 0;
     this.lookAtCamera = this.rand() < 0.4 ? 2 + this.rand() * 2 : 0;
@@ -141,6 +156,7 @@ export class Character {
       this.velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
       this.idleTime += dt;
       if (this.idleTime > 1 + this.rand() * 2.5) this.pickTarget();
+      this.turnToward(this.faceHeading, dt);
       return flatDist;
     }
     _v.y = 0;
@@ -254,6 +270,7 @@ export class Character {
           this.pickTarget();
           this.hopTimer = 0.3;
         }
+        this.turnToward(this.faceHeading, dt);
       }
     } else if (this.hopPhase === 'crouch') {
       if (this.hopTimer <= 0) {
@@ -313,6 +330,7 @@ export class Character {
       this.idleTime += dt;
       if (this.idleTime > 1.5 + this.rand()) this.pickTarget();
       this.velocity.multiplyScalar(Math.max(0, 1 - dt * 2));
+      this.turnToward(this.faceHeading, dt);
     } else {
       _v.normalize();
       this.velocity.addScaledVector(_v, 2.2 * dt);
@@ -453,6 +471,36 @@ export class Character {
     const t1 = this.tailS[1].update(_v3, dt);
     clampTo(t0, t1, d.torsoR * 0.5);
     this.rig.setBone('tail1', _m.makeTranslation(t1.x, t1.y, t1.z));
+  }
+
+  /** Send the creature somewhere (tap-to-walk, battle staging). */
+  commandTo(pos: THREE.Vector3): void {
+    this.target.copy(pos);
+    if (this.genome.plan === 'flyer') this.target.y = Math.max(0.9, pos.y || 1.2);
+    this.idleTime = 0;
+  }
+
+  /** Squash-spring kick — attack anticipation, hits, celebrations. */
+  impulseSquash(v: number): void {
+    this.squash.vel += v;
+  }
+
+  /** Hip wobble for knockbacks (walkers/flyers; hoppers use squash). */
+  hipKick(v: THREE.Vector3): void {
+    this.hips.impulse(v);
+  }
+
+  /** Make it look at a specific point for a while (battles: the opponent). */
+  attend(seconds = 3): void {
+    this.lookAtCamera = seconds;
+  }
+
+  private turnToward(target: number | null, dt: number): void {
+    if (target === null) return;
+    let diff = target - this.heading;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.heading += diff * Math.min(1, dt * 5);
   }
 
   private updateBlink(dt: number): void {

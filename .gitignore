@@ -9,3 +9,6 @@ shots/
 probe.png
 test-results/
 playwright-report/
+.env
+*.sqlite
+server/data/

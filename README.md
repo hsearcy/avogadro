@@ -1,16 +1,35 @@
-# avogadro — procedural blob creatures
+# avogadro — mathlings
 
-A Three.js tech-art playground exploring a unique, AI-generatable 3D character
-style: ragdoll-ish creatures assembled from primitive shapes that read as one
-seamless toon body, animated entirely by code — no keyframes, no rigs, no
-imported assets.
+**Mathlings** is a kind Pokémon for a 6-year-old, grounded in real math:
+roam a meadow of procedural blob creatures, win turn-based encounters by
+*producing* answers on a gem pad (never multiple choice), befriend the loser
+(nobody faints — they nap and join you), and watch skill mastery literally
+evolve your collection's genomes.
 
 ```bash
 npm install
-npm run dev        # http://localhost:5188
+npm run dev        # game at http://localhost:5188 (playground.html = the tech-art demo)
+npm run server     # Bun+Hono persistence + TTS on :8791 (optional — game degrades gracefully)
 npm run build      # production bundle
 npx playwright test --project=desktop-chrome
 ```
+
+## How the math works
+
+- One deterministic problem generator (`src/shared/problems.ts`) shared by
+  client and server — an LLM never authors an answer. Skill ladder: counting →
+  add/sub within 10 → doubles → make-ten → add within 20 → skip counting →
+  groups-as-multiplication.
+- Attack turns: pick the easy move (1 dmg) or the harder one (2 dmg) — the kid
+  chooses the risk. Defense is number bonds: "hits with 8! 5 + ? = 8".
+- Counting/groups problems stage a **real crowd of creatures** in the scene —
+  the bodies are the manipulatives.
+- Wrong answer → nudge + retry; second miss → answer revealed, play continues.
+- Mastery per skill persists (sqlite via the server, localStorage offline) and
+  drives both adaptive skill selection and creature evolution stages.
+- Tutor voice: ElevenLabs proxied + cached by the server; synth SFX otherwise.
+
+## The character tech (the original playground)
 
 ## The trick: SDF-lit primitive unions
 
