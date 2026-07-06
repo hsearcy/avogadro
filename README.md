@@ -29,9 +29,9 @@ npx playwright test --project=desktop-chrome
   drives both adaptive skill selection and creature evolution stages.
 - Tutor voice: ElevenLabs proxied + cached by the server; synth SFX otherwise.
 
-## The character tech (the original playground)
+## The character tech: SDF-lit primitive unions
 
-## The trick: SDF-lit primitive unions
+(The original tech-art playground lives on at `/playground.html`.)
 
 Each creature is a merged buffer of low-poly spheres and capsules — one draw
 call for the body, one for the outline. The seams between primitives disappear
