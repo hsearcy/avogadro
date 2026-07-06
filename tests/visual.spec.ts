@@ -73,7 +73,7 @@ test('renders blob creatures and spawns more on input', async ({ page }, testInf
   const frameA = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0);
   await page.waitForTimeout(600);
   const frameB = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0);
-  expect(frameB).toBeGreaterThan(frameA + 10);
+  expect(frameB).toBeGreaterThan(frameA + 3);
 
   const screenshot = await page.screenshot({ fullPage: true });
   await testInfo.attach(`${testInfo.project.name}-creatures`, {

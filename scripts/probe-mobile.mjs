@@ -1,0 +1,20 @@
+import { chromium, devices } from '@playwright/test';
+import { spawn } from 'child_process';
+const server = spawn('npx', ['vite', '--port', '5189', '--strictPort'], { stdio: 'ignore' });
+await new Promise(r => setTimeout(r, 2500));
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ ...devices['Pixel 7'] });
+const page = await ctx.newPage();
+page.on('pageerror', e => console.log('PAGEERROR:', e.message));
+page.on('console', m => { if (m.type() === 'error') console.log('CONSOLE error:', m.text().slice(0,300)); });
+await page.goto('http://127.0.0.1:5189/');
+await page.waitForTimeout(2500);
+await page.screenshot({ path: 'shots/mobile.png' });
+// tap center creature to focus
+await page.touchscreen.tap(196, 350);
+await page.waitForTimeout(1200);
+await page.screenshot({ path: 'shots/mobile-tap.png' });
+const diag = await page.evaluate(() => ({ n: window.__THREE_GAME_DIAGNOSTICS__?.characterCount, calls: window.__THREE_GAME_DIAGNOSTICS__?.renderer?.calls, tris: window.__THREE_GAME_DIAGNOSTICS__?.renderer?.triangles }));
+console.log('diag:', JSON.stringify(diag));
+await browser.close();
+server.kill();

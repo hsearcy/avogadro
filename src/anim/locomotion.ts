@@ -447,9 +447,11 @@ export class Character {
     const d = this.rig.dims;
     _v2.set(0, d.torsoR * 0.1, -backOffset - d.torsoR * 0.25).applyQuaternion(this.yawQ).add(base);
     const t0 = this.tailS[0].update(_v2, dt);
+    clampTo(_v2, t0, d.torsoR * 0.35); // stay attached to the rump
     this.rig.setBone('tail0', _m.makeTranslation(t0.x, t0.y, t0.z));
     _v3.copy(t0).addScaledVector(_v2.set(Math.sin(this.heading), -0.15, Math.cos(this.heading)), -d.torsoR * 0.4);
     const t1 = this.tailS[1].update(_v3, dt);
+    clampTo(t0, t1, d.torsoR * 0.5);
     this.rig.setBone('tail1', _m.makeTranslation(t1.x, t1.y, t1.z));
   }
 

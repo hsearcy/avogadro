@@ -34,8 +34,8 @@ export class World {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas);
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
-    this.camera.position.set(4.2, 2.6, 6.2);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 120);
+    this.camera.position.set(6.4, 3.8, 9.4);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -112,7 +112,11 @@ export class World {
 
   private readonly update = (dt: number): void => {
     this.frameCount++;
-    resizeRenderer(this.renderer, this.camera);
+    if (resizeRenderer(this.renderer, this.camera)) {
+      // Portrait phones need a wider view to keep the herd framed.
+      this.camera.fov = this.camera.aspect < 0.9 ? 58 : 40;
+      this.camera.updateProjectionMatrix();
+    }
 
     this.lookPoint.copy(this.camera.position);
     for (let i = 0; i < this.characters.length; i++) {

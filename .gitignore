@@ -4,3 +4,8 @@ test-results/
 artifacts/
 *.log
 .DS_Store
+
+shots/
+probe.png
+test-results/
+playwright-report/
